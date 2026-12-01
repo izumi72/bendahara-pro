@@ -1,21 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
-import {
-  Wallet,
-  PlusCircle,
-  ArrowUpCircle,
-  ArrowDownCircle,
-  Calculator,
-  Users,
-  Receipt,
-  LogOut,
-  ShieldCheck,
-  Eye,
-  Printer,
-  CheckCircle2,
-  Trash2,
-} from "lucide-react";
+import React, { useState, useEffect, useCallback } from "react";
 
 type User = {
   id: number;
@@ -27,17 +12,17 @@ type User = {
 type Pocket = {
   id: number;
   name: string;
-  target_amount: string | number;
-  balance: string | number;
+  target_amount: string;
+  balance: string;
 };
 
 type Transaction = {
   id: number;
   pocket_id: number;
-  pocket_name: string;
+  pocket_name?: string;
   type: "IN" | "OUT";
   category: string;
-  amount: string | number;
+  amount: string;
   description: string;
   created_by: string;
   created_at: string;
@@ -54,7 +39,7 @@ type RabItem = {
 type Rab = {
   id: number;
   title: string;
-  status: "DRAFT" | "REALIZED";
+  status: "DRAFT" | "DISETUJUI" | "TEREALISASI";
   created_at: string;
   items: RabItem[];
 };
@@ -63,120 +48,142 @@ type Due = {
   id: number;
   member_name: string;
   period: string;
-  amount: string | number;
+  amount: string;
   is_paid: boolean;
   paid_at: string | null;
 };
 
-const formatRp = (val: string | number) =>
-  new Intl.NumberFormat("id-ID", {
+const formatRp = (val: number | string) => {
+  const num = Number(val) || 0;
+  return new Intl.NumberFormat("id-ID", {
     style: "currency",
     currency: "IDR",
-    maximumFractionDigits: 0,
-  }).format(Number(val || 0));
+    minimumFractionDigits: 0,
+  }).format(num);
+};
 
 export default function BendaharaProApp() {
   const [user, setUser] = useState<User | null>(null);
   const [loadingAuth, setLoadingAuth] = useState(true);
-  const [authTab, setAuthTab] = useState<"LOGIN" | "REGISTER">("LOGIN");
-  const [authForm, setAuthForm] = useState({
-    name: "",
-    username: "",
-    password: "",
-    invite_code: "",
-  });
-  const [authMsg, setAuthMsg] = useState<{ type: "err" | "ok"; text: string } | null>(null);
+  const [authMode, setAuthMode] = useState<"LOGIN" | "REGISTER">("LOGIN");
+  const [authError, setAuthError] = useState("");
+  const [authSuccess, setAuthSuccess] = useState("");
 
-  const [activeTab, setActiveTab] = useState<"POCKETS" | "RAB" | "DUES" | "LEDGER" | "MEMBERS">("POCKETS");
+  // Form Auth
+  const [name, setName] = useState("");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [inviteCode, setInviteCode] = useState("");
+
+  // Navigasi Tab
+  const [activeTab, setActiveTab] = useState<
+    "RINGKASAN" | "POS" | "RAB" | "IURAN" | "BUKU_KAS" | "ANGGOTA"
+  >("RINGKASAN");
+
+  // Data Aplikasi
   const [pockets, setPockets] = useState<Pocket[]>([]);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [rabs, setRabs] = useState<Rab[]>([]);
   const [dues, setDues] = useState<Due[]>([]);
   const [members, setMembers] = useState<User[]>([]);
 
-  // Form States
-  const [newPocket, setNewPocket] = useState({ name: "", target_amount: "" });
-  const [txModal, setTxModal] = useState<{
-    open: boolean;
-    pocket: Pocket | null;
-    type: "IN" | "OUT";
-  }>({ open: false, pocket: null, type: "IN" });
-  const [txForm, setTxForm] = useState({ category: "", amount: "", description: "" });
+  // Form Pos Tabungan
+  const [pocketName, setPocketName] = useState("");
+  const [pocketTarget, setPocketTarget] = useState("");
 
-  // RAB Builder State
+  // Form Transaksi
+  const [txPocketId, setTxPocketId] = useState("");
+  const [txType, setTxType] = useState<"IN" | "OUT">("IN");
+  const [txCategory, setTxCategory] = useState("Iuran Anggota");
+  const [txAmount, setTxAmount] = useState("");
+  const [txDesc, setTxDesc] = useState("");
+
+  // Form RAB
   const [rabTitle, setRabTitle] = useState("");
   const [rabItems, setRabItems] = useState<RabItem[]>([
     { item_name: "", volume: 1, unit: "pcs", unit_price: 0 },
   ]);
-  const [realizePocketMap, setRealizePocketMap] = useState<Record<number, number>>({});
+  const [realizePocketId, setRealizePocketId] = useState<{ [key: number]: string }>({});
 
-  // Dues State
-  const [dueForm, setDueForm] = useState({ member_name: "", period: "Minggu 1", amount: "20000" });
-  const [duePocketId, setDuePocketId] = useState<number>(0);
+  // Form Iuran
+  const [dueMember, setDueMember] = useState("");
+  const [duePeriod, setDuePeriod] = useState("Bulan Ini");
+  const [dueAmount, setDueAmount] = useState("");
 
-  const isBendahara = user?.role === "BENDAHARA";
-
-  const checkSession = async () => {
+  const loadData = useCallback(async () => {
     try {
-      const res = await fetch("/api/auth/login");
-      if (res.ok) {
-        const data = await res.json();
-        setUser(data.user);
+      const [pRes, tRes, rRes, dRes, mRes] = await Promise.all([
+        fetch("/api/pockets"),
+        fetch("/api/transactions"),
+        fetch("/api/rabs"),
+        fetch("/api/dues"),
+        fetch("/api/users"),
+      ]);
+
+      if (pRes.ok) {
+        const pData = await pRes.json();
+        setPockets(pData);
+        if (pData.length > 0) {
+          setTxPocketId((prev) => prev || String(pData[0].id));
+        }
       }
-    } finally {
-      setLoadingAuth(false);
+      if (tRes.ok) setTransactions(await tRes.json());
+      if (rRes.ok) setRabs(await rRes.json());
+      if (dRes.ok) setDues(await dRes.json());
+      if (mRes.ok) setMembers(await mRes.json());
+    } catch (err) {
+      console.error("Gagal memuat data:", err);
     }
-  };
-
-  const loadAllData = async () => {
-    const [pRes, tRes, rRes, dRes, uRes] = await Promise.all([
-      fetch("/api/pockets"),
-      fetch("/api/transactions"),
-      fetch("/api/rab"),
-      fetch("/api/dues"),
-      fetch("/api/users"),
-    ]);
-    if (pRes.ok) {
-      const pData = await pRes.json();
-      setPockets(pData);
-      if (pData.length > 0 && !duePocketId) setDuePocketId(pData[0].id);
-    }
-    if (tRes.ok) setTransactions(await tRes.json());
-    if (rRes.ok) setRabs(await rRes.json());
-    if (dRes.ok) setDues(await dRes.json());
-    if (uRes.ok) setMembers(await uRes.json());
-  };
-
-  useEffect(() => {
-    checkSession();
   }, []);
 
   useEffect(() => {
-    if (user) loadAllData();
-  }, [user]);
+    const checkSession = async () => {
+      try {
+        const res = await fetch("/api/auth/me");
+        if (res.ok) {
+          const data = await res.json();
+          setUser(data.user);
+          await loadData();
+        }
+      } catch {
+        // Belum login
+      } finally {
+        setLoadingAuth(false);
+      }
+    };
+    checkSession();
+  }, [loadData]);
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setAuthMsg(null);
-    const endpoint = authTab === "LOGIN" ? "/api/auth/login" : "/api/auth/register";
+    setAuthError("");
+    setAuthSuccess("");
+
+    const endpoint = authMode === "LOGIN" ? "/api/auth/login" : "/api/auth/register";
+    const payload =
+      authMode === "LOGIN"
+        ? { username, password }
+        : { name, username, password, inviteCode };
+
     const res = await fetch(endpoint, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(authForm),
+      body: JSON.stringify(payload),
     });
+
     const data = await res.json();
     if (!res.ok) {
-      setAuthMsg({ type: "err", text: data.error || "Gagal memproses" });
+      setAuthError(data.error || "Terjadi kesalahan");
       return;
     }
-    if (authTab === "REGISTER") {
-      setAuthMsg({
-        type: "ok",
-        text: `Akun berhasil dibuat sebagai ${data.role}! Silakan login.`,
-      });
-      setAuthTab("LOGIN");
+
+    if (authMode === "REGISTER") {
+      setAuthSuccess(`Akun berhasil dibuat sebagai ${data.role}! Silakan login.`);
+      setAuthMode("LOGIN");
+      setPassword("");
     } else {
       setUser(data.user);
+      await loadData();
     }
   };
 
@@ -187,46 +194,83 @@ export default function BendaharaProApp() {
 
   const handleCreatePocket = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!pocketName) return;
     const res = await fetch("/api/pockets", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(newPocket),
+      body: JSON.stringify({
+        name: pocketName,
+        target_amount: Number(pocketTarget) || 0,
+      }),
     });
     if (res.ok) {
-      setNewPocket({ name: "", target_amount: "" });
-      loadAllData();
+      setPocketName("");
+      setPocketTarget("");
+      loadData();
     }
   };
 
   const handleTxSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!txModal.pocket) return;
+    if (!txPocketId || !txAmount) return;
     const res = await fetch("/api/transactions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        pocket_id: txModal.pocket.id,
-        type: txModal.type,
-        category: txForm.category || (txModal.type === "IN" ? "Setoran Kas" : "Penarikan Dana"),
-        amount: Number(txForm.amount),
-        description: txForm.description,
+        pocket_id: Number(txPocketId),
+        type: txType,
+        category: txCategory,
+        amount: Number(txAmount),
+        description: txDesc,
       }),
     });
-    const data = await res.json();
-    if (!res.ok) {
-      alert(data.error);
-      return;
+    if (res.ok) {
+      setTxAmount("");
+      setTxDesc("");
+      loadData();
+    } else {
+      const err = await res.json();
+      alert(err.error || "Gagal menyimpan transaksi");
     }
-    setTxModal({ open: false, pocket: null, type: "IN" });
-    setTxForm({ category: "", amount: "", description: "" });
-    loadAllData();
   };
 
-  const handleSaveRab = async (e: React.FormEvent) => {
+  const handleDeleteTx = async (id: number) => {
+    if (
+      !confirm(
+        "Yakin ingin menghapus transaksi ini? Saldo pos tabungan akan otomatis disesuaikan."
+      )
+    )
+      return;
+
+    const res = await fetch(`/api/transactions/${id}`, {
+      method: "DELETE",
+    });
+
+    if (res.ok) {
+      loadData();
+    } else {
+      const err = await res.json();
+      alert(err.error || "Gagal menghapus transaksi");
+    }
+  };
+
+  const handleAddRabItem = () => {
+    setRabItems([...rabItems, { item_name: "", volume: 1, unit: "pcs", unit_price: 0 }]);
+  };
+
+  const handleRabItemChange = (index: number, field: keyof RabItem, value: string | number) => {
+    const updated = [...rabItems];
+    updated[index] = { ...updated[index], [field]: value };
+    setRabItems(updated);
+  };
+
+  const handleCreateRab = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!rabTitle) return;
     const validItems = rabItems.filter((i) => i.item_name.trim() !== "");
-    if (!rabTitle || validItems.length === 0) return;
-    const res = await fetch("/api/rab", {
+    if (validItems.length === 0) return alert("Minimal isi 1 rincian barang/kegiatan");
+
+    const res = await fetch("/api/rabs", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ title: rabTitle, items: validItems }),
@@ -234,151 +278,179 @@ export default function BendaharaProApp() {
     if (res.ok) {
       setRabTitle("");
       setRabItems([{ item_name: "", volume: 1, unit: "pcs", unit_price: 0 }]);
-      loadAllData();
+      loadData();
     }
   };
 
-  const handleRealizeRab = async (rab: Rab) => {
-    const total = rab.items.reduce((acc, i) => acc + Number(i.volume) * Number(i.unit_price), 0);
-    const selectedPocket = realizePocketMap[rab.id] || pockets[0]?.id;
-    if (!selectedPocket) return alert("Pilih pos tabungan terlebih dahulu");
+  const handleRealizeRab = async (rabId: number) => {
+    const selectedPocket = realizePocketId[rabId] || (pockets[0]?.id ? String(pockets[0].id) : "");
+    if (!selectedPocket) return alert("Pilih pos tabungan sumber dana terlebih dahulu");
 
-    const res = await fetch("/api/rab", {
+    if (!confirm("Realisasikan RAB ini? Total biaya RAB akan otomatis dipotong dari pos yang dipilih."))
+      return;
+
+    const res = await fetch(`/api/rabs/${rabId}/realize`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "REALIZE",
-        rab_id: rab.id,
-        pocket_id: selectedPocket,
-        total_amount: total,
-        title: rab.title,
-      }),
+      body: JSON.stringify({ pocket_id: Number(selectedPocket) }),
     });
-    const data = await res.json();
-    if (!res.ok) return alert(data.error);
-    loadAllData();
+
+    if (res.ok) {
+      loadData();
+    } else {
+      const err = await res.json();
+      alert(err.error || "Gagal merealisasikan RAB");
+    }
   };
 
   const handleCreateDue = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!dueMember || !dueAmount) return;
     const res = await fetch("/api/dues", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(dueForm),
+      body: JSON.stringify({
+        member_name: dueMember,
+        period: duePeriod,
+        amount: Number(dueAmount),
+      }),
     });
     if (res.ok) {
-      setDueForm({ ...dueForm, member_name: "" });
-      loadAllData();
+      setDueMember("");
+      setDueAmount("");
+      loadData();
     }
   };
 
-  const handlePayDue = async (dueId: number) => {
-    const targetPocket = duePocketId || pockets[0]?.id;
-    if (!targetPocket) return alert("Buat pos tabungan dulu");
-    const res = await fetch("/api/dues", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "PAY", due_id: dueId, pocket_id: targetPocket }),
-    });
-    if (res.ok) loadAllData();
-  };
-
-  const handleRoleChange = async (userId: number, role: "BENDAHARA" | "ANGGOTA") => {
-    const res = await fetch("/api/users", {
+  const handleToggleDue = async (id: number, currentStatus: boolean) => {
+    const res = await fetch(`/api/dues/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ user_id: userId, role }),
+      body: JSON.stringify({ is_paid: !currentStatus }),
     });
-    if (res.ok) loadAllData();
+    if (res.ok) loadData();
+  };
+
+  const handleChangeRole = async (targetUserId: number, newRole: "BENDAHARA" | "ANGGOTA") => {
+    const res = await fetch(`/api/users/${targetUserId}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ role: newRole }),
+    });
+    if (res.ok) loadData();
   };
 
   if (loadingAuth) {
-    return <div className="min-h-screen flex items-center justify-center text-slate-500">Memuat aplikasi...</div>;
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-slate-50 text-slate-600">
+        Memuat aplikasi...
+      </div>
+    );
   }
 
+  // HALAMAN LOGIN / REGISTER
   if (!user) {
     return (
-      <div className="min-h-screen bg-slate-100 flex items-center justify-center p-4">
-        <div className="max-w-md w-full bg-white rounded-2xl shadow-lg p-6 border border-slate-200">
+      <div className="min-h-screen flex items-center justify-center bg-slate-100 p-4">
+        <div className="w-full max-w-md bg-white rounded-2xl shadow-lg p-7 border border-slate-200">
           <div className="flex items-center gap-3 mb-6">
-            <div className="p-3 bg-emerald-600 text-white rounded-xl">
-              <Wallet className="w-6 h-6" />
+            <div className="w-11 h-11 rounded-xl bg-emerald-600 text-white flex items-center justify-center font-bold text-xl">
+              Rp
             </div>
             <div>
-              <h1 className="text-xl font-bold text-slate-900">BendaharaPro</h1>
+              <h1 className="text-xl font-bold text-slate-800">BendaharaPro</h1>
               <p className="text-xs text-slate-500">Sistem Keuangan & RAB Kelompok</p>
             </div>
           </div>
 
           <div className="grid grid-cols-2 bg-slate-100 p-1 rounded-xl mb-5">
             <button
-              onClick={() => setAuthTab("LOGIN")}
+              type="button"
+              onClick={() => {
+                setAuthMode("LOGIN");
+                setAuthError("");
+              }}
               className={`py-2 text-sm font-semibold rounded-lg transition ${
-                authTab === "LOGIN" ? "bg-white text-emerald-700 shadow-sm" : "text-slate-600"
+                authMode === "LOGIN"
+                  ? "bg-white text-emerald-700 shadow-sm"
+                  : "text-slate-600"
               }`}
             >
               Masuk Akun
             </button>
             <button
-              onClick={() => setAuthTab("REGISTER")}
+              type="button"
+              onClick={() => {
+                setAuthMode("REGISTER");
+                setAuthError("");
+              }}
               className={`py-2 text-sm font-semibold rounded-lg transition ${
-                authTab === "REGISTER" ? "bg-white text-emerald-700 shadow-sm" : "text-slate-600"
+                authMode === "REGISTER"
+                  ? "bg-white text-emerald-700 shadow-sm"
+                  : "text-slate-600"
               }`}
             >
               Daftar Anggota
             </button>
           </div>
 
-          {authMsg && (
-            <div
-              className={`p-3 rounded-lg text-sm mb-4 ${
-                authMsg.type === "err" ? "bg-red-50 text-red-700" : "bg-emerald-50 text-emerald-700"
-              }`}
-            >
-              {authMsg.text}
+          {authError && (
+            <div className="mb-4 p-3 rounded-xl bg-red-50 border border-red-200 text-red-600 text-sm">
+              {authError}
+            </div>
+          )}
+          {authSuccess && (
+            <div className="mb-4 p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-sm">
+              {authSuccess}
             </div>
           )}
 
           <form onSubmit={handleAuthSubmit} className="space-y-4">
-            {authTab === "REGISTER" && (
+            {authMode === "REGISTER" && (
               <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Nama Lengkap</label>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Nama Lengkap
+                </label>
                 <input
                   type="text"
                   required
-                  placeholder="Contoh: Lalu Muhammad Tarmizi"
-                  className="w-full px-3 py-2 border rounded-lg text-sm"
-                  value={authForm.name}
-                  onChange={(e) => setAuthForm({ ...authForm, name: e.target.value })}
+                  value={name}
+                  onChange={(e) => setName(e.target.value)}
+                  placeholder="Contoh: Ahmad Fauzi"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-emerald-600"
                 />
               </div>
             )}
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Username</label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Username
+              </label>
               <input
                 type="text"
                 required
-                placeholder="username_kamu"
-                className="w-full px-3 py-2 border rounded-lg text-sm"
-                value={authForm.username}
-                onChange={(e) => setAuthForm({ ...authForm, username: e.target.value })}
+                value={username}
+                onChange={(e) => setUsername(e.target.value)}
+                placeholder="Username untuk login"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-emerald-600"
               />
             </div>
 
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Password</label>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Password
+              </label>
               <input
                 type="password"
                 required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
-                className="w-full px-3 py-2 border rounded-lg text-sm"
-                value={authForm.password}
-                onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-emerald-600"
               />
             </div>
 
-            {authTab === "REGISTER" && (
+            {authMode === "REGISTER" && (
               <div>
                 <label className="block text-xs font-semibold text-slate-700 mb-1">
                   Kode Undangan Kelompok
@@ -386,12 +458,12 @@ export default function BendaharaProApp() {
                 <input
                   type="text"
                   required
+                  value={inviteCode}
+                  onChange={(e) => setInviteCode(e.target.value)}
                   placeholder="Masukkan kode undangan"
-                  className="w-full px-3 py-2 border rounded-lg text-sm uppercase"
-                  value={authForm.invite_code}
-                  onChange={(e) => setAuthForm({ ...authForm, invite_code: e.target.value.toUpperCase() })}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:border-emerald-600"
                 />
-                <p className="text-[11px] text-slate-500 mt-1">
+                <p className="text-[11px] text-slate-400 mt-1">
                   *Pendaftar pertama otomatis menjadi Bendahara.
                 </p>
               </div>
@@ -399,9 +471,9 @@ export default function BendaharaProApp() {
 
             <button
               type="submit"
-              className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-lg text-sm transition"
+              className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm transition"
             >
-              {authTab === "LOGIN" ? "Masuk ke Dashboard" : "Daftar Sekarang"}
+              {authMode === "LOGIN" ? "Masuk ke Dashboard" : "Daftar Sekarang"}
             </button>
           </form>
         </div>
@@ -409,339 +481,391 @@ export default function BendaharaProApp() {
     );
   }
 
+  // KALKULASI RINGKASAN
   const totalBalance = pockets.reduce((acc, p) => acc + Number(p.balance), 0);
+  const totalIn = transactions
+    .filter((t) => t.type === "IN")
+    .reduce((acc, t) => acc + Number(t.amount), 0);
+  const totalOut = transactions
+    .filter((t) => t.type === "OUT")
+    .reduce((acc, t) => acc + Number(t.amount), 0);
 
   return (
-    <div className="min-h-screen bg-slate-50 pb-16">
-      {/* Header */}
-      <header className="bg-white border-b border-slate-200 sticky top-0 z-20 no-print">
-        <div className="max-w-6xl mx-auto px-4 py-3 flex items-center justify-between">
+    <div className="min-h-screen bg-slate-50 text-slate-800">
+      {/* NAVBAR */}
+      <header className="bg-white border-b border-slate-200 sticky top-0 z-10">
+        <div className="max-w-6xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="p-2 bg-emerald-600 text-white rounded-lg">
-              <Wallet className="w-5 h-5" />
+            <div className="w-9 h-9 rounded-lg bg-emerald-600 text-white flex items-center justify-center font-bold">
+              Rp
             </div>
             <div>
               <h1 className="font-bold text-slate-900 leading-tight">BendaharaPro</h1>
-              <span className="text-xs text-slate-500">Cloud Sync • Neon PostgreSQL</span>
+              <p className="text-[11px] text-slate-500">Transparansi Keuangan Kelompok</p>
             </div>
           </div>
 
           <div className="flex items-center gap-3">
-            <div className="text-right hidden sm:block">
-              <div className="text-sm font-semibold text-slate-800">{user.name}</div>
+            <div className="text-right">
+              <p className="text-sm font-semibold text-slate-800">{user.name}</p>
               <span
-                className={`inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full font-medium ${
-                  isBendahara ? "bg-emerald-100 text-emerald-800" : "bg-blue-100 text-blue-800"
+                className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-full ${
+                  user.role === "BENDAHARA"
+                    ? "bg-emerald-100 text-emerald-700"
+                    : "bg-slate-100 text-slate-600"
                 }`}
               >
-                {isBendahara ? <ShieldCheck className="w-3 h-3" /> : <Eye className="w-3 h-3" />}
                 {user.role}
               </span>
             </div>
             <button
               onClick={handleLogout}
-              className="p-2 text-slate-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition"
-              title="Keluar"
+              className="text-xs font-medium px-3 py-1.5 rounded-lg border border-slate-300 hover:bg-slate-100 text-slate-700"
             >
-              <LogOut className="w-5 h-5" />
+              Keluar
             </button>
           </div>
         </div>
+
+        {/* MENU TABS */}
+        <div className="max-w-6xl mx-auto px-4 flex gap-1 overflow-x-auto border-t border-slate-100">
+          {[
+            { id: "RINGKASAN", label: "Ringkasan" },
+            { id: "POS", label: "Pos Tabungan" },
+            { id: "RAB", label: "Kalkulator RAB" },
+            { id: "IURAN", label: "Iuran Anggota" },
+            { id: "BUKU_KAS", label: "Buku Kas" },
+            { id: "ANGGOTA", label: "Akun Anggota" },
+          ].map((tab) => (
+            <button
+              key={tab.id}
+              onClick={() => setActiveTab(tab.id as typeof activeTab)}
+              className={`px-4 py-2.5 text-sm font-medium whitespace-nowrap border-b-2 transition ${
+                activeTab === tab.id
+                  ? "border-emerald-600 text-emerald-700"
+                  : "border-transparent text-slate-500 hover:text-slate-800"
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
       </header>
 
-      <main className="max-w-6xl mx-auto px-4 pt-6">
-        {!isBendahara && (
-          <div className="mb-5 p-3.5 bg-blue-50 border border-blue-200 rounded-xl text-sm text-blue-800 flex items-center gap-2 no-print">
-            <Eye className="w-4 h-4 shrink-0" />
-            <span>
-              Anda masuk dalam <strong>Mode Transparansi Anggota</strong>. Anda dapat memantau seluruh saldo pos, RAB, dan buku kas secara real-time.
-            </span>
-          </div>
-        )}
-
-        {/* Total Saldo Banner */}
-        <div className="bg-gradient-to-r from-emerald-700 to-teal-600 text-white rounded-2xl p-6 mb-6 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div>
-            <p className="text-emerald-100 text-sm">Total Keseluruhan Kas Kelompok</p>
-            <h2 className="text-3xl font-bold mt-1">{formatRp(totalBalance)}</h2>
-            <p className="text-xs text-emerald-100 mt-1">Tersebar di {pockets.length} pos tabungan aktif</p>
-          </div>
-          <button
-            onClick={() => window.print()}
-            className="no-print inline-flex items-center gap-2 bg-white/15 hover:bg-white/25 px-4 py-2 rounded-xl text-sm font-medium transition self-start sm:self-center"
-          >
-            <Printer className="w-4 h-4" />
-            Cetak Laporan PDF
-          </button>
-        </div>
-
-        {/* Navigation Tabs */}
-        <div className="flex gap-2 overflow-x-auto pb-2 mb-6 no-print">
-          {[
-            { id: "POCKETS", label: "Pos Tabungan", icon: Wallet },
-            { id: "RAB", label: "Perhitungan RAB", icon: Calculator },
-            { id: "DUES", label: "Iuran Anggota", icon: CheckCircle2 },
-            { id: "LEDGER", label: "Buku Kas Umum", icon: Receipt },
-            { id: "MEMBERS", label: "Akun Anggota", icon: Users },
-          ].map((tab) => {
-            const Icon = tab.icon;
-            return (
-              <button
-                key={tab.id}
-                onClick={() => setActiveTab(tab.id as typeof activeTab)}
-                className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-sm font-semibold whitespace-nowrap transition ${
-                  activeTab === tab.id
-                    ? "bg-slate-900 text-white"
-                    : "bg-white text-slate-600 border border-slate-200 hover:bg-slate-100"
-                }`}
-              >
-                <Icon className="w-4 h-4" />
-                {tab.label}
-              </button>
-            );
-          })}
-        </div>
-
-        {/* TAB 1: POS TABUNGAN */}
-        {activeTab === "POCKETS" && (
+      {/* KONTEN UTAMA */}
+      <main className="max-w-6xl mx-auto px-4 py-6">
+        {/* TAB 1: RINGKASAN */}
+        {activeTab === "RINGKASAN" && (
           <div className="space-y-6">
-            {isBendahara && (
-              <form
-                onSubmit={handleCreatePocket}
-                className="bg-white p-4 rounded-xl border border-slate-200 flex flex-col sm:flex-row gap-3 no-print"
-              >
-                <input
-                  type="text"
-                  required
-                  placeholder="Nama Pos Tabungan Baru (misal: Pos Konsumsi)"
-                  className="flex-1 px-3 py-2 border rounded-lg text-sm"
-                  value={newPocket.name}
-                  onChange={(e) => setNewPocket({ ...newPocket, name: e.target.value })}
-                />
-                <input
-                  type="number"
-                  placeholder="Target Dana Rp (opsional)"
-                  className="sm:w-56 px-3 py-2 border rounded-lg text-sm"
-                  value={newPocket.target_amount}
-                  onChange={(e) => setNewPocket({ ...newPocket, target_amount: e.target.value })}
-                />
-                <button
-                  type="submit"
-                  className="inline-flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg text-sm font-semibold"
-                >
-                  <PlusCircle className="w-4 h-4" />
-                  Tambah Pos
-                </button>
-              </form>
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="bg-emerald-600 text-white rounded-2xl p-5 shadow-sm">
+                <p className="text-xs uppercase tracking-wider text-emerald-100">
+                  Total Saldo Kas Keseluruhan
+                </p>
+                <p className="text-2xl font-bold mt-1">{formatRp(totalBalance)}</p>
+              </div>
+              <div className="bg-white rounded-2xl p-5 border border-slate-200">
+                <p className="text-xs uppercase tracking-wider text-slate-400">
+                  Total Pemasukan
+                </p>
+                <p className="text-2xl font-bold text-emerald-600 mt-1">
+                  +{formatRp(totalIn)}
+                </p>
+              </div>
+              <div className="bg-white rounded-2xl p-5 border border-slate-200">
+                <p className="text-xs uppercase tracking-wider text-slate-400">
+                  Total Pengeluaran
+                </p>
+                <p className="text-2xl font-bold text-rose-600 mt-1">
+                  -{formatRp(totalOut)}
+                </p>
+              </div>
+            </div>
+
+            {/* FORM INPUT TRANSAKSI CEPAT (KHUSUS BENDAHARA) */}
+            {user.role === "BENDAHARA" && (
+              <div className="bg-white rounded-2xl p-5 border border-slate-200">
+                <h2 className="font-bold text-slate-800 mb-4">Catat Pemasukan / Pengeluaran</h2>
+                <form onSubmit={handleTxSubmit} className="grid grid-cols-1 md:grid-cols-5 gap-3">
+                  <select
+                    value={txPocketId}
+                    onChange={(e) => setTxPocketId(e.target.value)}
+                    className="px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  >
+                    {pockets.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        Pos: {p.name}
+                      </option>
+                    ))}
+                  </select>
+
+                  <select
+                    value={txType}
+                    onChange={(e) => setTxType(e.target.value as "IN" | "OUT")}
+                    className="px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  >
+                    <option value="IN">Pemasukan (+)</option>
+                    <option value="OUT">Pengeluaran (-)</option>
+                  </select>
+
+                  <input
+                    type="text"
+                    required
+                    value={txCategory}
+                    onChange={(e) => setTxCategory(e.target.value)}
+                    placeholder="Kategori (mis. Iuran/Konsumsi)"
+                    className="px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+
+                  <input
+                    type="number"
+                    required
+                    min={1}
+                    value={txAmount}
+                    onChange={(e) => setTxAmount(e.target.value)}
+                    placeholder="Nominal (Rp)"
+                    className="px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={txDesc}
+                      onChange={(e) => setTxDesc(e.target.value)}
+                      placeholder="Keterangan"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                    />
+                    <button
+                      type="submit"
+                      className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-sm whitespace-nowrap"
+                    >
+                      Simpan
+                    </button>
+                  </div>
+                </form>
+              </div>
             )}
 
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {pockets.map((p) => {
-                const bal = Number(p.balance);
-                const target = Number(p.target_amount);
-                const pct = target > 0 ? Math.min(100, Math.round((bal / target) * 100)) : 0;
-
-                return (
-                  <div key={p.id} className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm flex flex-col justify-between">
-                    <div>
+            {/* DAFTAR POS RINGKAS */}
+            <div>
+              <h2 className="font-bold text-slate-800 mb-3">Saldo Per Pos Tabungan</h2>
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {pockets.map((p) => {
+                  const target = Number(p.target_amount);
+                  const bal = Number(p.balance);
+                  const pct = target > 0 ? Math.min(100, Math.round((bal / target) * 100)) : 0;
+                  return (
+                    <div key={p.id} className="bg-white rounded-2xl p-5 border border-slate-200">
                       <div className="flex justify-between items-start">
                         <h3 className="font-bold text-slate-800">{p.name}</h3>
                         {target > 0 && (
-                          <span className="text-xs font-semibold px-2 py-0.5 bg-emerald-50 text-emerald-700 rounded-full">
+                          <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full">
                             {pct}%
                           </span>
                         )}
                       </div>
-                      <div className="text-2xl font-bold text-slate-900 mt-2">{formatRp(bal)}</div>
+                      <p className="text-xl font-bold text-slate-900 mt-2">{formatRp(bal)}</p>
                       {target > 0 && (
-                        <div className="mt-3">
-                          <div className="flex justify-between text-xs text-slate-500 mb-1">
-                            <span>Target</span>
-                            <span>{formatRp(target)}</span>
+                        <>
+                          <div className="w-full bg-slate-100 h-2 rounded-full mt-3 overflow-hidden">
+                            <div
+                              className="bg-emerald-600 h-full rounded-full"
+                              style={{ width: `${pct}%` }}
+                            />
                           </div>
-                          <div className="w-full h-2 bg-slate-100 rounded-full overflow-hidden">
-                            <div className="h-full bg-emerald-500" style={{ width: `${pct}%` }} />
-                          </div>
-                        </div>
+                          <p className="text-xs text-slate-400 mt-1.5">
+                            Target: {formatRp(target)}
+                          </p>
+                        </>
                       )}
                     </div>
-
-                    {isBendahara && (
-                      <div className="grid grid-cols-2 gap-2 mt-5 pt-4 border-t border-slate-100 no-print">
-                        <button
-                          onClick={() => setTxModal({ open: true, pocket: p, type: "IN" })}
-                          className="flex items-center justify-center gap-1.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 rounded-lg text-xs font-semibold"
-                        >
-                          <ArrowUpCircle className="w-4 h-4" />
-                          Setor
-                        </button>
-                        <button
-                          onClick={() => setTxModal({ open: true, pocket: p, type: "OUT" })}
-                          className="flex items-center justify-center gap-1.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-lg text-xs font-semibold"
-                        >
-                          <ArrowDownCircle className="w-4 h-4" />
-                          Tarik Uang
-                        </button>
-                      </div>
-                    )}
-                  </div>
-                );
-              })}
+                  );
+                })}
+              </div>
             </div>
           </div>
         )}
 
-        {/* TAB 2: RAB */}
+        {/* TAB 2: POS TABUNGAN */}
+        {activeTab === "POS" && (
+          <div className="space-y-6">
+            {user.role === "BENDAHARA" && (
+              <div className="bg-white rounded-2xl p-5 border border-slate-200 max-w-xl">
+                <h2 className="font-bold text-slate-800 mb-3">Buat Pos Tabungan / Anggaran Baru</h2>
+                <form onSubmit={handleCreatePocket} className="space-y-3">
+                  <input
+                    type="text"
+                    required
+                    value={pocketName}
+                    onChange={(e) => setPocketName(e.target.value)}
+                    placeholder="Nama Pos (mis. Dana Acara, Kas Konsumsi)"
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    value={pocketTarget}
+                    onChange={(e) => setPocketTarget(e.target.value)}
+                    placeholder="Target Dana Opsional (Rp)"
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-semibold"
+                  >
+                    + Tambah Pos
+                  </button>
+                </form>
+              </div>
+            )}
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              {pockets.map((p) => (
+                <div key={p.id} className="bg-white rounded-2xl p-5 border border-slate-200">
+                  <h3 className="font-bold text-slate-800">{p.name}</h3>
+                  <p className="text-2xl font-bold text-emerald-700 mt-2">
+                    {formatRp(p.balance)}
+                  </p>
+                  <p className="text-xs text-slate-500 mt-1">
+                    Target: {Number(p.target_amount) > 0 ? formatRp(p.target_amount) : "Tanpa Target"}
+                  </p>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* TAB 3: KALKULATOR RAB */}
         {activeTab === "RAB" && (
           <div className="space-y-6">
-            {isBendahara && (
-              <form onSubmit={handleSaveRab} className="bg-white p-5 rounded-2xl border border-slate-200 space-y-4 no-print">
-                <h3 className="font-bold text-slate-800">Buat Rencana Anggaran Biaya (RAB) Baru</h3>
-                <input
-                  type="text"
-                  required
-                  placeholder="Nama Program Kerja / Kegiatan (misal: Seminar Desa)"
-                  className="w-full px-3 py-2 border rounded-lg text-sm"
-                  value={rabTitle}
-                  onChange={(e) => setRabTitle(e.target.value)}
-                />
+            {user.role === "BENDAHARA" && (
+              <div className="bg-white rounded-2xl p-5 border border-slate-200">
+                <h2 className="font-bold text-slate-800 mb-3">Buat Rencana Anggaran Biaya (RAB)</h2>
+                <form onSubmit={handleCreateRab} className="space-y-4">
+                  <input
+                    type="text"
+                    required
+                    value={rabTitle}
+                    onChange={(e) => setRabTitle(e.target.value)}
+                    placeholder="Judul Kegiatan / Proyek RAB"
+                    className="w-full px-3.5 py-2 rounded-xl border border-slate-300 text-sm font-medium"
+                  />
 
-                <div className="space-y-2">
-                  {rabItems.map((item, idx) => (
-                    <div key={idx} className="grid grid-cols-12 gap-2 items-center">
-                      <input
-                        type="text"
-                        required
-                        placeholder="Nama Barang / Kebutuhan"
-                        className="col-span-5 px-3 py-2 border rounded-lg text-sm"
-                        value={item.item_name}
-                        onChange={(e) => {
-                          const copy = [...rabItems];
-                          copy[idx].item_name = e.target.value;
-                          setRabItems(copy);
-                        }}
-                      />
-                      <input
-                        type="number"
-                        min={1}
-                        required
-                        placeholder="Vol"
-                        className="col-span-2 px-3 py-2 border rounded-lg text-sm"
-                        value={item.volume}
-                        onChange={(e) => {
-                          const copy = [...rabItems];
-                          copy[idx].volume = Number(e.target.value);
-                          setRabItems(copy);
-                        }}
-                      />
-                      <input
-                        type="text"
-                        required
-                        placeholder="Satuan"
-                        className="col-span-2 px-3 py-2 border rounded-lg text-sm"
-                        value={item.unit}
-                        onChange={(e) => {
-                          const copy = [...rabItems];
-                          copy[idx].unit = e.target.value;
-                          setRabItems(copy);
-                        }}
-                      />
-                      <input
-                        type="number"
-                        min={0}
-                        required
-                        placeholder="Harga Satuan"
-                        className="col-span-2 px-3 py-2 border rounded-lg text-sm"
-                        value={item.unit_price || ""}
-                        onChange={(e) => {
-                          const copy = [...rabItems];
-                          copy[idx].unit_price = Number(e.target.value);
-                          setRabItems(copy);
-                        }}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setRabItems(rabItems.filter((_, i) => i !== idx))}
-                        className="col-span-1 text-slate-400 hover:text-red-600 flex justify-center"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-
-                <div className="flex flex-wrap justify-between items-center gap-3 pt-2">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setRabItems([...rabItems, { item_name: "", volume: 1, unit: "pcs", unit_price: 0 }])
-                    }
-                    className="text-sm text-emerald-700 font-semibold hover:underline"
-                  >
-                    + Tambah Baris Item
-                  </button>
-                  <div className="flex items-center gap-4">
-                    <span className="text-sm font-bold text-slate-800">
-                      Estimasi Total:{" "}
-                      {formatRp(rabItems.reduce((acc, i) => acc + i.volume * i.unit_price, 0))}
-                    </span>
-                    <button
-                      type="submit"
-                      className="bg-emerald-600 hover:bg-emerald-700 text-white px-4 py-2 rounded-lg text-sm font-semibold"
-                    >
-                      Simpan RAB
-                    </button>
+                  <div className="space-y-2">
+                    {rabItems.map((item, idx) => (
+                      <div key={idx} className="grid grid-cols-12 gap-2">
+                        <input
+                          type="text"
+                          placeholder="Nama Item"
+                          value={item.item_name}
+                          onChange={(e) => handleRabItemChange(idx, "item_name", e.target.value)}
+                          className="col-span-5 px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                        />
+                        <input
+                          type="number"
+                          min={1}
+                          placeholder="Vol"
+                          value={item.volume}
+                          onChange={(e) =>
+                            handleRabItemChange(idx, "volume", Number(e.target.value))
+                          }
+                          className="col-span-2 px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                        />
+                        <input
+                          type="text"
+                          placeholder="Satuan"
+                          value={item.unit}
+                          onChange={(e) => handleRabItemChange(idx, "unit", e.target.value)}
+                          className="col-span-2 px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                        />
+                        <input
+                          type="number"
+                          min={0}
+                          placeholder="Harga Satuan"
+                          value={item.unit_price || ""}
+                          onChange={(e) =>
+                            handleRabItemChange(idx, "unit_price", Number(e.target.value))
+                          }
+                          className="col-span-3 px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                        />
+                      </div>
+                    ))}
                   </div>
-                </div>
-              </form>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                    <button
+                      type="button"
+                      onClick={handleAddRabItem}
+                      className="text-sm font-semibold text-emerald-700 hover:underline"
+                    >
+                      + Tambah Baris Item
+                    </button>
+                    <div className="text-sm font-bold text-slate-800">
+                      Estimasi Total:{" "}
+                      {formatRp(
+                        rabItems.reduce(
+                          (sum, i) => sum + (Number(i.volume) || 0) * (Number(i.unit_price) || 0),
+                          0
+                        )
+                      )}
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    className="px-5 py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-semibold"
+                  >
+                    Simpan RAB
+                  </button>
+                </form>
+              </div>
             )}
 
             <div className="space-y-4">
               {rabs.map((rab) => {
-                const total = rab.items.reduce(
-                  (acc, i) => acc + Number(i.volume) * Number(i.unit_price),
+                const totalRab = (rab.items || []).reduce(
+                  (sum, it) => sum + Number(it.volume) * Number(it.unit_price),
                   0
                 );
                 return (
-                  <div key={rab.id} className="bg-white p-5 rounded-2xl border border-slate-200">
+                  <div key={rab.id} className="bg-white rounded-2xl p-5 border border-slate-200">
                     <div className="flex flex-wrap justify-between items-center gap-2 mb-3">
                       <div>
-                        <h4 className="font-bold text-lg text-slate-900">{rab.title}</h4>
-                        <span
-                          className={`text-xs font-semibold px-2.5 py-0.5 rounded-full ${
-                            rab.status === "REALIZED"
-                              ? "bg-emerald-100 text-emerald-800"
-                              : "bg-amber-100 text-amber-800"
-                          }`}
-                        >
-                          {rab.status === "REALIZED" ? "Sudah Direalisasikan" : "Perencanaan (Draft)"}
-                        </span>
+                        <h3 className="font-bold text-slate-800 text-lg">{rab.title}</h3>
+                        <p className="text-xs text-slate-500">
+                          Total Anggaran: <strong className="text-slate-800">{formatRp(totalRab)}</strong>
+                        </p>
                       </div>
-                      <div className="text-right">
-                        <div className="text-xs text-slate-500">Total Anggaran</div>
-                        <div className="text-xl font-bold text-emerald-700">{formatRp(total)}</div>
-                      </div>
+                      <span
+                        className={`text-xs font-bold px-3 py-1 rounded-full ${
+                          rab.status === "TEREALISASI"
+                            ? "bg-emerald-100 text-emerald-700"
+                            : "bg-amber-100 text-amber-700"
+                        }`}
+                      >
+                        {rab.status}
+                      </span>
                     </div>
 
                     <div className="overflow-x-auto">
                       <table className="w-full text-sm text-left border-t border-slate-100">
                         <thead className="text-xs text-slate-500 bg-slate-50">
                           <tr>
-                            <th className="py-2 px-3">Item Kebutuhan</th>
-                            <th className="py-2 px-3">Volume</th>
-                            <th className="py-2 px-3">Harga Satuan</th>
-                            <th className="py-2 px-3 text-right">Subtotal</th>
+                            <th className="px-3 py-2">Item</th>
+                            <th className="px-3 py-2">Volume</th>
+                            <th className="px-3 py-2">Harga Satuan</th>
+                            <th className="px-3 py-2 text-right">Subtotal</th>
                           </tr>
                         </thead>
-                        <tbody>
-                          {rab.items.map((it, i) => (
-                            <tr key={i} className="border-t border-slate-100">
-                              <td className="py-2 px-3">{it.item_name}</td>
-                              <td className="py-2 px-3">
+                        <tbody className="divide-y divide-slate-100">
+                          {(rab.items || []).map((it, i) => (
+                            <tr key={i}>
+                              <td className="px-3 py-2">{it.item_name}</td>
+                              <td className="px-3 py-2">
                                 {it.volume} {it.unit}
                               </td>
-                              <td className="py-2 px-3">{formatRp(it.unit_price)}</td>
-                              <td className="py-2 px-3 text-right font-medium">
+                              <td className="px-3 py-2">{formatRp(it.unit_price)}</td>
+                              <td className="px-3 py-2 text-right font-medium">
                                 {formatRp(Number(it.volume) * Number(it.unit_price))}
                               </td>
                             </tr>
@@ -750,27 +874,24 @@ export default function BendaharaProApp() {
                       </table>
                     </div>
 
-                    {isBendahara && rab.status === "DRAFT" && (
-                      <div className="mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-end gap-2 no-print">
+                    {user.role === "BENDAHARA" && rab.status !== "TEREALISASI" && (
+                      <div className="mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center gap-2 justify-end">
                         <select
-                          className="px-3 py-2 border rounded-lg text-sm"
-                          value={realizePocketMap[rab.id] || pockets[0]?.id || ""}
+                          value={realizePocketId[rab.id] || (pockets[0]?.id ? String(pockets[0].id) : "")}
                           onChange={(e) =>
-                            setRealizePocketMap({
-                              ...realizePocketMap,
-                              [rab.id]: Number(e.target.value),
-                            })
+                            setRealizePocketId({ ...realizePocketId, [rab.id]: e.target.value })
                           }
+                          className="px-3 py-1.5 rounded-xl border border-slate-300 text-xs"
                         >
                           {pockets.map((p) => (
                             <option key={p.id} value={p.id}>
-                              Potong dari: {p.name} ({formatRp(p.balance)})
+                              Potong dari: {p.name}
                             </option>
                           ))}
                         </select>
                         <button
-                          onClick={() => handleRealizeRab(rab)}
-                          className="bg-slate-900 hover:bg-slate-800 text-white px-4 py-2 rounded-lg text-sm font-semibold"
+                          onClick={() => handleRealizeRab(rab.id)}
+                          className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold"
                         >
                           Realisasikan ke Pengeluaran
                         </button>
@@ -783,100 +904,84 @@ export default function BendaharaProApp() {
           </div>
         )}
 
-        {/* TAB 3: IURAN ANGGOTA */}
-        {activeTab === "DUES" && (
-          <div className="space-y-5">
-            {isBendahara && (
-              <form
-                onSubmit={handleCreateDue}
-                className="bg-white p-4 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-4 gap-3 no-print"
-              >
-                <input
-                  type="text"
-                  required
-                  placeholder="Nama Anggota"
-                  className="px-3 py-2 border rounded-lg text-sm"
-                  value={dueForm.member_name}
-                  onChange={(e) => setDueForm({ ...dueForm, member_name: e.target.value })}
-                />
-                <input
-                  type="text"
-                  required
-                  placeholder="Periode (misal: Minggu 1)"
-                  className="px-3 py-2 border rounded-lg text-sm"
-                  value={dueForm.period}
-                  onChange={(e) => setDueForm({ ...dueForm, period: e.target.value })}
-                />
-                <input
-                  type="number"
-                  required
-                  placeholder="Nominal Rp"
-                  className="px-3 py-2 border rounded-lg text-sm"
-                  value={dueForm.amount}
-                  onChange={(e) => setDueForm({ ...dueForm, amount: e.target.value })}
-                />
-                <button
-                  type="submit"
-                  className="bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-sm font-semibold py-2"
-                >
-                  + Tambah Tagihan Iuran
-                </button>
-              </form>
-            )}
-
-            {isBendahara && pockets.length > 0 && (
-              <div className="flex items-center gap-2 text-sm no-print">
-                <span className="text-slate-600">Pos tujuan setoran iuran:</span>
-                <select
-                  className="px-3 py-1.5 bg-white border rounded-lg font-medium"
-                  value={duePocketId}
-                  onChange={(e) => setDuePocketId(Number(e.target.value))}
-                >
-                  {pockets.map((p) => (
-                    <option key={p.id} value={p.id}>
-                      {p.name}
-                    </option>
-                  ))}
-                </select>
+        {/* TAB 4: IURAN ANGGOTA */}
+        {activeTab === "IURAN" && (
+          <div className="space-y-6">
+            {user.role === "BENDAHARA" && (
+              <div className="bg-white rounded-2xl p-5 border border-slate-200">
+                <h2 className="font-bold text-slate-800 mb-3">Tambah Tagihan Iuran Anggota</h2>
+                <form onSubmit={handleCreateDue} className="grid grid-cols-1 md:grid-cols-4 gap-3">
+                  <input
+                    type="text"
+                    required
+                    value={dueMember}
+                    onChange={(e) => setDueMember(e.target.value)}
+                    placeholder="Nama Anggota"
+                    className="px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                  <input
+                    type="text"
+                    required
+                    value={duePeriod}
+                    onChange={(e) => setDuePeriod(e.target.value)}
+                    placeholder="Periode (mis. Minggu 1)"
+                    className="px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                  <input
+                    type="number"
+                    required
+                    min={1}
+                    value={dueAmount}
+                    onChange={(e) => setDueAmount(e.target.value)}
+                    placeholder="Nominal Iuran (Rp)"
+                    className="px-3 py-2 rounded-xl border border-slate-300 text-sm"
+                  />
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-semibold"
+                  >
+                    + Tambah Tagihan
+                  </button>
+                </form>
               </div>
             )}
 
             <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
               <table className="w-full text-sm text-left">
-                <thead className="bg-slate-50 text-xs text-slate-500">
+                <thead className="bg-slate-50 text-slate-500 text-xs">
                   <tr>
-                    <th className="py-3 px-4">Nama Anggota</th>
-                    <th className="py-3 px-4">Periode</th>
-                    <th className="py-3 px-4">Nominal</th>
-                    <th className="py-3 px-4">Status</th>
-                    {isBendahara && <th className="py-3 px-4 text-right no-print">Aksi</th>}
+                    <th className="px-4 py-3">Nama Anggota</th>
+                    <th className="px-4 py-3">Periode</th>
+                    <th className="px-4 py-3">Nominal</th>
+                    <th className="px-4 py-3">Status</th>
+                    {user.role === "BENDAHARA" && <th className="px-4 py-3 text-right">Aksi</th>}
                   </tr>
                 </thead>
-                <tbody>
+                <tbody className="divide-y divide-slate-100">
                   {dues.map((d) => (
-                    <tr key={d.id} className="border-t border-slate-100">
-                      <td className="py-3 px-4 font-medium">{d.member_name}</td>
-                      <td className="py-3 px-4">{d.period}</td>
-                      <td className="py-3 px-4">{formatRp(d.amount)}</td>
-                      <td className="py-3 px-4">
+                    <tr key={d.id}>
+                      <td className="px-4 py-3 font-medium">{d.member_name}</td>
+                      <td className="px-4 py-3 text-slate-600">{d.period}</td>
+                      <td className="px-4 py-3">{formatRp(d.amount)}</td>
+                      <td className="px-4 py-3">
                         <span
-                          className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${
-                            d.is_paid ? "bg-emerald-100 text-emerald-800" : "bg-rose-100 text-rose-800"
+                          className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${
+                            d.is_paid
+                              ? "bg-emerald-100 text-emerald-700"
+                              : "bg-rose-100 text-rose-700"
                           }`}
                         >
-                          {d.is_paid ? "Lunas" : "Belum Bayar"}
+                          {d.is_paid ? "LUNAS" : "BELUM LUNAS"}
                         </span>
                       </td>
-                      {isBendahara && (
-                        <td className="py-3 px-4 text-right no-print">
-                          {!d.is_paid && (
-                            <button
-                              onClick={() => handlePayDue(d.id)}
-                              className="px-3 py-1 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold"
-                            >
-                              Tandai Lunas
-                            </button>
-                          )}
+                      {user.role === "BENDAHARA" && (
+                        <td className="px-4 py-3 text-right">
+                          <button
+                            onClick={() => handleToggleDue(d.id, d.is_paid)}
+                            className="text-xs font-semibold text-emerald-700 hover:underline"
+                          >
+                            {d.is_paid ? "Batalkan Lunas" : "Tandai Lunas"}
+                          </button>
                         </td>
                       )}
                     </tr>
@@ -887,86 +992,124 @@ export default function BendaharaProApp() {
           </div>
         )}
 
-        {/* TAB 4: BUKU KAS UMUM */}
-        {activeTab === "LEDGER" && (
+        {/* TAB 5: BUKU KAS (DENGAN FITUR HAPUS TRANSAKSI) */}
+        {activeTab === "BUKU_KAS" && (
           <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+            <div className="p-4 border-b border-slate-100 flex justify-between items-center">
+              <h2 className="font-bold text-slate-800">Riwayat Buku Kas Umum</h2>
+              <span className="text-xs text-slate-500">Total {transactions.length} transaksi</span>
+            </div>
             <div className="overflow-x-auto">
               <table className="w-full text-sm text-left">
-                <thead className="bg-slate-50 text-xs text-slate-500">
+                <thead className="bg-slate-50 text-slate-500 text-xs">
                   <tr>
-                    <th className="py-3 px-4">Tanggal</th>
-                    <th className="py-3 px-4">Pos Tabungan</th>
-                    <th className="py-3 px-4">Kategori & Keterangan</th>
-                    <th className="py-3 px-4">Pencatat</th>
-                    <th className="py-3 px-4 text-right">Nominal</th>
+                    <th className="px-4 py-3">Tanggal</th>
+                    <th className="px-4 py-3">Pos</th>
+                    <th className="px-4 py-3">Kategori & Keterangan</th>
+                    <th className="px-4 py-3">Dicatat Oleh</th>
+                    <th className="px-4 py-3 text-right">Nominal</th>
+                    {user.role === "BENDAHARA" && <th className="px-4 py-3 text-right">Aksi</th>}
                   </tr>
                 </thead>
-                <tbody>
-                  {transactions.map((t) => (
-                    <tr key={t.id} className="border-t border-slate-100">
-                      <td className="py-3 px-4 text-xs text-slate-500">
-                        {new Date(t.created_at).toLocaleDateString("id-ID")}
-                      </td>
-                      <td className="py-3 px-4 font-medium">{t.pocket_name}</td>
-                      <td className="py-3 px-4">
-                        <div className="font-semibold text-slate-800">{t.category}</div>
-                        <div className="text-xs text-slate-500">{t.description}</div>
-                      </td>
-                      <td className="py-3 px-4 text-xs text-slate-600">{t.created_by || "-"}</td>
+                <tbody className="divide-y divide-slate-100">
+                  {transactions.length === 0 ? (
+                    <tr>
                       <td
-                        className={`py-3 px-4 text-right font-bold ${
-                          t.type === "IN" ? "text-emerald-600" : "text-rose-600"
-                        }`}
+                        colSpan={user.role === "BENDAHARA" ? 6 : 5}
+                        className="px-4 py-8 text-center text-slate-400"
                       >
-                        {t.type === "IN" ? "+" : "-"} {formatRp(t.amount)}
+                        Belum ada transaksi tercatat.
                       </td>
                     </tr>
-                  ))}
+                  ) : (
+                    transactions.map((t) => (
+                      <tr key={t.id} className="hover:bg-slate-50">
+                        <td className="px-4 py-3 text-xs text-slate-500 whitespace-nowrap">
+                          {new Date(t.created_at).toLocaleDateString("id-ID", {
+                            day: "2-digit",
+                            month: "short",
+                            year: "numeric",
+                          })}
+                        </td>
+                        <td className="px-4 py-3 font-medium text-slate-700">
+                          {t.pocket_name || "-"}
+                        </td>
+                        <td className="px-4 py-3">
+                          <p className="font-semibold text-slate-800">{t.category}</p>
+                          {t.description && (
+                            <p className="text-xs text-slate-500">{t.description}</p>
+                          )}
+                        </td>
+                        <td className="px-4 py-3 text-xs text-slate-500">{t.created_by}</td>
+                        <td
+                          className={`px-4 py-3 text-right font-bold whitespace-nowrap ${
+                            t.type === "IN" ? "text-emerald-600" : "text-rose-600"
+                          }`}
+                        >
+                          {t.type === "IN" ? "+" : "-"}
+                          {formatRp(t.amount)}
+                        </td>
+                        {user.role === "BENDAHARA" && (
+                          <td className="px-4 py-3 text-right whitespace-nowrap">
+                            <button
+                              onClick={() => handleDeleteTx(t.id)}
+                              className="text-xs font-semibold text-rose-600 hover:text-rose-800 bg-rose-50 hover:bg-rose-100 px-2.5 py-1 rounded-lg transition"
+                            >
+                              Hapus
+                            </button>
+                          </td>
+                        )}
+                      </tr>
+                    ))
+                  )}
                 </tbody>
               </table>
             </div>
           </div>
         )}
 
-        {/* TAB 5: AKUN ANGGOTA */}
-        {activeTab === "MEMBERS" && (
+        {/* TAB 6: AKUN ANGGOTA */}
+        {activeTab === "ANGGOTA" && (
           <div className="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+            <div className="p-4 border-b border-slate-100">
+              <h2 className="font-bold text-slate-800">Daftar Akun Terdaftar</h2>
+            </div>
             <table className="w-full text-sm text-left">
-              <thead className="bg-slate-50 text-xs text-slate-500">
+              <thead className="bg-slate-50 text-slate-500 text-xs">
                 <tr>
-                  <th className="py-3 px-4">Nama</th>
-                  <th className="py-3 px-4">Username</th>
-                  <th className="py-3 px-4">Hak Akses</th>
-                  {isBendahara && <th className="py-3 px-4 text-right">Ubah Peran</th>}
+                  <th className="px-4 py-3">Nama</th>
+                  <th className="px-4 py-3">Username</th>
+                  <th className="px-4 py-3">Hak Akses</th>
+                  {user.role === "BENDAHARA" && <th className="px-4 py-3 text-right">Ubah Peran</th>}
                 </tr>
               </thead>
-              <tbody>
+              <tbody className="divide-y divide-slate-100">
                 {members.map((m) => (
-                  <tr key={m.id} className="border-t border-slate-100">
-                    <td className="py-3 px-4 font-semibold">{m.name}</td>
-                    <td className="py-3 px-4 text-slate-500">@{m.username}</td>
-                    <td className="py-3 px-4">
+                  <tr key={m.id}>
+                    <td className="px-4 py-3 font-medium">{m.name}</td>
+                    <td className="px-4 py-3 text-slate-500">@{m.username}</td>
+                    <td className="px-4 py-3">
                       <span
-                        className={`px-2.5 py-0.5 rounded-full text-xs font-semibold ${
+                        className={`text-xs font-bold px-2.5 py-0.5 rounded-full ${
                           m.role === "BENDAHARA"
-                            ? "bg-emerald-100 text-emerald-800"
-                            : "bg-slate-100 text-slate-700"
+                            ? "bg-emerald-100 text-emerald-700"
+                            : "bg-slate-100 text-slate-600"
                         }`}
                       >
                         {m.role}
                       </span>
                     </td>
-                    {isBendahara && (
-                      <td className="py-3 px-4 text-right">
+                    {user.role === "BENDAHARA" && (
+                      <td className="px-4 py-3 text-right">
                         {m.id !== user.id && (
                           <button
                             onClick={() =>
-                              handleRoleChange(
+                              handleChangeRole(
                                 m.id,
                                 m.role === "BENDAHARA" ? "ANGGOTA" : "BENDAHARA"
                               )
                             }
-                            className="text-xs text-emerald-700 hover:underline font-semibold"
+                            className="text-xs font-semibold text-emerald-700 hover:underline"
                           >
                             Jadikan {m.role === "BENDAHARA" ? "Anggota" : "Bendahara"}
                           </button>
@@ -980,74 +1123,6 @@ export default function BendaharaProApp() {
           </div>
         )}
       </main>
-
-      {/* Modal Setor / Tarik */}
-      {txModal.open && txModal.pocket && (
-        <div className="fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6">
-            <h3 className="font-bold text-lg text-slate-900">
-              {txModal.type === "IN" ? "Setor Dana ke" : "Tarik Uang dari"} {txModal.pocket.name}
-            </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              Saldo saat ini: <strong>{formatRp(txModal.pocket.balance)}</strong>
-            </p>
-
-            <form onSubmit={handleTxSubmit} className="space-y-3 mt-4">
-              <div>
-                <label className="block text-xs font-semibold mb-1">Nominal (Rp)</label>
-                <input
-                  type="number"
-                  min={1}
-                  required
-                  className="w-full px-3 py-2 border rounded-lg text-sm"
-                  value={txForm.amount}
-                  onChange={(e) => setTxForm({ ...txForm, amount: e.target.value })}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">Kategori</label>
-                <input
-                  type="text"
-                  placeholder={txModal.type === "IN" ? "Misal: Dana Usaha / Donasi" : "Misal: Beli Perlengkapan"}
-                  className="w-full px-3 py-2 border rounded-lg text-sm"
-                  value={txForm.category}
-                  onChange={(e) => setTxForm({ ...txForm, category: e.target.value })}
-                />
-              </div>
-              <div>
-                <label className="block text-xs font-semibold mb-1">Keterangan</label>
-                <input
-                  type="text"
-                  placeholder="Catatan tambahan..."
-                  className="w-full px-3 py-2 border rounded-lg text-sm"
-                  value={txForm.description}
-                  onChange={(e) => setTxForm({ ...txForm, description: e.target.value })}
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-3">
-                <button
-                  type="button"
-                  onClick={() => setTxModal({ open: false, pocket: null, type: "IN" })}
-                  className="px-4 py-2 text-sm text-slate-600 hover:bg-slate-100 rounded-lg"
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  className={`px-4 py-2 text-sm text-white font-semibold rounded-lg ${
-                    txModal.type === "IN"
-                      ? "bg-emerald-600 hover:bg-emerald-700"
-                      : "bg-rose-600 hover:bg-rose-700"
-                  }`}
-                >
-                  Simpan Transaksi
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
     </div>
   );
 }
